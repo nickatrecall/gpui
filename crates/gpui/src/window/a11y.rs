@@ -901,7 +901,12 @@ mod tests {
         a11y.nodes.pop(); // c
         a11y.nodes.pop(); // b
 
-        let update = a11y.end_frame(Default::default());
+        let update = a11y.end_frame(super::debug::FrameDebugInfo {
+            viewport_size: Default::default(),
+            scale_factor: 1.0,
+            tab_stop_count: 0,
+            rendered_at: gpui_scheduler::SystemTime::UNIX_EPOCH,
+        });
         assert_eq!(update.focus, a);
     }
 }

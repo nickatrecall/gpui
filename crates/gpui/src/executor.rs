@@ -4,6 +4,7 @@ use futures::channel::mpsc;
 use futures::prelude::*;
 use gpui_scheduler::Instant;
 use gpui_scheduler::Scheduler;
+use gpui_scheduler::SystemTime;
 use gpui_util::{TryFutureExt, TryFutureExtBacktrace};
 use std::{future::Future, marker::PhantomData, rc::Rc, sync::Arc, time::Duration};
 #[cfg(not(target_family = "wasm"))]
@@ -191,6 +192,12 @@ impl BackgroundExecutor {
     /// of fake timers in tests.
     pub fn now(&self) -> Instant {
         self.inner.scheduler().clock().now()
+    }
+
+    /// Get the current wall-clock time from the scheduler's clock, which is
+    /// fixed under tests.
+    pub(crate) fn utc_now(&self) -> SystemTime {
+        self.inner.scheduler().clock().utc_now()
     }
 
     /// Returns a task that will complete after the given duration.

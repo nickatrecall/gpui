@@ -4569,6 +4569,7 @@ impl Window {
                 viewport_size: self.viewport_size,
                 scale_factor: self.scale_factor,
                 tab_stop_count: self.next_frame.tab_stops.tab_stop_count(),
+                rendered_at: cx.background_executor().utc_now(),
             };
             // clear the builder state regardless
             let tree_update = self.a11y.end_frame(frame_info);

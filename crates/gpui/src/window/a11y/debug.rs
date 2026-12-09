@@ -6,19 +6,20 @@
 //! we capture extra info.
 
 use accesskit::{Action, NodeId, TreeUpdate};
+use gpui_scheduler::SystemTime;
 use gpui_util::collections::FxHashMap;
 
 use crate::{Pixels, SharedString, Size};
 
-#[derive(Default)]
 pub(crate) struct FrameDebugInfo {
     pub viewport_size: Size<Pixels>,
     pub scale_factor: f32,
     pub tab_stop_count: usize,
+    pub rendered_at: SystemTime,
 }
 
 struct CapturedFrame {
-    rendered_at: String,
+    rendered_at: SystemTime,
     frame_number: u64,
     window_title: Option<SharedString>,
     node_count: usize,
@@ -81,9 +82,7 @@ impl A11yDebug {
         self.last_active_descendant = active_descendant;
         self.frame_number += 1;
         self.last_frame = Some(CapturedFrame {
-            rendered_at: jiff::Zoned::now()
-                .strftime("%Y-%m-%dT%H:%M:%S%.3f%:z")
-                .to_string(),
+            rendered_at: frame.rendered_at,
             frame_number: self.frame_number,
             window_title: window_title.cloned(),
             node_count: update.nodes.len(),
@@ -135,7 +134,7 @@ impl A11yDebug {
 
         let frame = self.last_frame.as_ref().map(|frame| {
             serde_json::json!({
-                "rendered_at": frame.rendered_at,
+                "rendered_at": format_utc(frame.rendered_at),
                 "frame_number": frame.frame_number,
                 "window_title": frame.window_title.as_ref().map(|title| title.to_string()),
                 "node_count": frame.node_count,
@@ -316,6 +315,41 @@ fn node_to_json(
     serde_json::Value::Object(map)
 }
 
+/// Formats `time` as an RFC 3339 UTC timestamp with milliseconds, e.g.
+/// `2025-07-01T23:59:58.000Z`. Times before the Unix epoch print as the epoch.
+fn format_utc(time: SystemTime) -> String {
+    let since_epoch = time
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default();
+    let seconds = since_epoch.as_secs();
+    let second_of_day = seconds % 86_400;
+
+    // Convert days since 1970-01-01 to a proleptic Gregorian date using
+    // Howard Hinnant's `civil_from_days` (eras of 400 years, March-based).
+    let days = (seconds / 86_400) as i64 + 719_468;
+    let era = days / 146_097;
+    let day_of_era = days % 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 {
+        month_index + 3
+    } else {
+        month_index - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        second_of_day / 3_600,
+        second_of_day / 60 % 60,
+        second_of_day % 60,
+        since_epoch.subsec_millis(),
+    )
+}
+
 /// Maps a 0-based index to a short id in the sequence `a, b, ..., z, aa, ab,
 /// ...` (bijective base-26).
 fn ephemeral_id(mut index: usize) -> String {
@@ -329,4 +363,34 @@ fn ephemeral_id(mut index: usize) -> String {
     }
     bytes.reverse();
     String::from_utf8(bytes).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_utc;
+    use gpui_scheduler::SystemTime;
+    use std::time::Duration;
+
+    fn at(seconds: u64, millis: u64) -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_secs(seconds) + Duration::from_millis(millis)
+    }
+
+    #[test]
+    fn formats_utc_timestamps() {
+        let cases = [
+            (at(0, 0), "1970-01-01T00:00:00.000Z"),
+            (at(946_684_799, 999), "1999-12-31T23:59:59.999Z"),
+            (at(951_868_800, 0), "2000-03-01T00:00:00.000Z"),
+            (at(1_709_210_096, 789), "2024-02-29T12:34:56.789Z"),
+            (at(1_751_414_398, 0), "2025-07-01T23:59:58.000Z"),
+            (at(4_107_542_400, 0), "2100-03-01T00:00:00.000Z"),
+            (
+                SystemTime::UNIX_EPOCH - Duration::from_secs(1),
+                "1970-01-01T00:00:00.000Z",
+            ),
+        ];
+        for (time, expected) in cases {
+            assert_eq!(format_utc(time), expected);
+        }
+    }
 }
